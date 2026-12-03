@@ -42,24 +42,58 @@ def is_game_mode() -> bool:
         return False
 
 
-def trigger_atrium_osk() -> bool:
+def send_atrium_socket_command(command: str, timeout: float = 0.05) -> bool:
     """
-    Attempt to trigger Atrium's native on-screen keyboard via Unix domain socket.
-    Uses a 50ms timeout to avoid blocking if the socket file is stale.
+    Send a newline-delimited command to Atrium's Unix domain socket.
+    Uses a short timeout to avoid blocking if the socket file is stale,
+    and returns False cleanly when Atrium is not running.
     """
     xdg_runtime = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
     sock_path = os.path.join(xdg_runtime, "atrium-edge-gestures.sock")
+    payload = (command.strip() + "\n").encode("utf-8")
+    s: Optional[socket.socket] = None
     try:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(0.05)
+        s.settimeout(timeout)
         s.connect(sock_path)
-        s.sendall(b"trigger\n")
-        s.close()
-        logger.info("Successfully triggered Atrium OSK via Unix domain socket.")
+        s.sendall(payload)
         return True
     except (ConnectionRefusedError, FileNotFoundError, OSError) as e:
         logger.debug(f"Atrium socket not available ({sock_path}): {e}")
         return False
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+def trigger_atrium_osk() -> bool:
+    """
+    Attempt to trigger the shell OSK handler via Atrium's Unix domain socket.
+    """
+    if send_atrium_socket_command("osk"):
+        logger.info("Successfully triggered shell OSK via Atrium domain socket.")
+        return True
+    return False
+
+
+def trigger_atrium_overlay(mode: str = "open") -> bool:
+    """
+    Attempt to open/close/toggle the Atrium overlay via Atrium's Unix domain socket.
+    Returns False as a clean no-op if Atrium is not running.
+    """
+    cmd_map = {
+        "open": "open_overlay",
+        "close": "close_overlay",
+        "toggle": "toggle_overlay",
+    }
+    cmd = cmd_map.get(mode.lower(), "open_overlay")
+    if send_atrium_socket_command(cmd):
+        logger.info(f"Successfully sent '{cmd}' to Atrium domain socket.")
+        return True
+    return False
 
 
 def trigger_steam_pipe() -> bool:
@@ -386,6 +420,19 @@ class KeyboardChordTrigger:
             self.uinput = None
 
 
+class AtriumOverlayTrigger:
+    """Opens (or toggles) the Atrium overlay via Unix domain socket; no-op if Atrium is not running."""
+
+    def __init__(self, mode: str = "open"):
+        self.mode = mode
+
+    def trigger(self) -> bool:
+        return trigger_atrium_overlay(self.mode)
+
+    def close(self):
+        pass
+
+
 class ActionDispatcher:
     """Manages trigger instances corresponding to gesture action configs."""
 
@@ -396,6 +443,14 @@ class ActionDispatcher:
         action_type = config.type.lower()
         if action_type in ("auto", "auto_keyboard", "steam_hybrid"):
             trigger = AutoKeyboardTrigger(url=config.url)
+            self._triggers.append(trigger)
+            return trigger
+        elif action_type in ("atrium_overlay", "atrium_open_overlay"):
+            trigger = AtriumOverlayTrigger(mode="open")
+            self._triggers.append(trigger)
+            return trigger
+        elif action_type == "atrium_toggle_overlay":
+            trigger = AtriumOverlayTrigger(mode="toggle")
             self._triggers.append(trigger)
             return trigger
         elif action_type == "steam_url":

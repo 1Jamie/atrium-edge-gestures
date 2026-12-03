@@ -146,6 +146,10 @@ def cmd_trigger(args):
         trig = disp.create_trigger(ActionConfig(type="auto"))
         success = trig.trigger()
         disp.close()
+    elif action_type == "atrium_overlay":
+        print("Opening Atrium overlay via Unix domain socket...")
+        from .actions import trigger_atrium_overlay
+        success = trigger_atrium_overlay("open")
     elif action_type == "keyboard_chord":
         print("Injecting Super + X keyboard chord...")
         t = KeyboardChordTrigger(key_names=["KEY_LEFTMETA", "KEY_X"])
@@ -342,12 +346,12 @@ def main():
     p_test.add_argument("--dry-run", action="store_true", help="Do not trigger actions on gesture match")
 
     # trigger
-    p_trig = subparsers.add_parser("trigger", help="Manually trigger an action (steam_chord, steam_url, keyboard_chord)")
+    p_trig = subparsers.add_parser("trigger", help="Manually trigger an action (auto, atrium_overlay, steam_chord, steam_url, keyboard_chord)")
     p_trig.add_argument(
         "--action",
         type=str,
         default="auto",
-        choices=["auto", "steam_chord", "steam_url", "desktop_osk", "keyboard_chord"],
+        choices=["auto", "atrium_overlay", "steam_chord", "steam_url", "desktop_osk", "keyboard_chord"],
         help="Action to fire (default: auto)",
     )
 

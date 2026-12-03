@@ -19,14 +19,16 @@ It passively monitors the touchscreen for edge gestures (such as swiping up from
 ## Features
 
 - **Game Mode & Desktop Mode Support**: Works inside Gamescope game sessions and standard Wayland/X11 desktop sessions.
+- **Zero-Device IPC (No Seat Hijacking)**: In `auto` mode, uses direct IPC to summon keyboards without creating virtual `/dev/uinput` devices, preventing seat-enumeration collisions in games (e.g. *Call of Duty: Black Ops 3*).
+- **Dynamic Live Reload (SIGHUP)**: Send `SIGHUP` to the daemon to re-read `config.yaml` on the fly without interrupting the touch event stream.
 - **Passive Sniffing**: Does not intercept or grab the touch device—all existing taps, swipes, and in-game controls pass through uninterrupted.
-- **Smart Hardware Discovery**: Automatically detects multi-touch touchscreens across known handheld hardware (ROG Ally Novatek `NVTK0603`, Goodix, Elan, FocalTech, Steam Deck, etc.).
+- **Smart Hardware Discovery**: Automatically detects multi-touch touchscreens across known handheld hardware (ROG Ally Novatek `NVTK0603`, Goodix, Elan, FocalTech, Steam Deck, etc.) with persistent `by-path` symlink support.
 - **Multiple Trigger Backends**:
-  - `auto` (Default): Automatically checks if Steam is running. In Game Mode or Desktop Mode with Steam open, it triggers the Steam Virtual Keyboard; if Steam is stopped, it gracefully falls back to the native desktop on-screen keyboard (GNOME/KDE).
-  - `steam_chord`: Emulates a persistent Steam controller pressing **`Steam / Guide + X`** via `/dev/uinput`.
-  - `steam_url`: Opens the virtual keyboard instantly using `steam steam://open/keyboard`.
-  - `desktop_osk`: Toggles the native desktop on-screen keyboard (e.g. GNOME OSK).
-  - `keyboard_chord`: Emulates physical keyboard combos (e.g., `Super + X` or `Ctrl + 1`).
+  - `auto` (Default): Uses zero-device IPC: checks Atrium domain socket (`$XDG_RUNTIME_DIR/atrium-edge-gestures.sock`), writes directly to non-blocking `~/.steam/steam.pipe`, or falls back to GNOME/KDE D-Bus virtual keyboard.
+  - `steam_chord`: Emulates a Steam controller pressing **`Steam / Guide + X`** via `/dev/uinput` (transient press).
+  - `steam_url`: Opens the virtual keyboard via Steam pipe / URL protocol.
+  - `desktop_osk`: Toggles the native desktop on-screen keyboard via D-Bus.
+  - `keyboard_chord`: Emulates physical keyboard combos (e.g., `Super + X`).
   - `command`: Triggers any custom script or shell command.
 - **Multi-Edge & Multi-Direction Support**: Configure gestures for bottom, top, left, or right edges with custom spans and direction.
 - **Auto-Reconnection**: Automatically detects system suspend/wake and reconnects to touch devices if re-initialized by the kernel.

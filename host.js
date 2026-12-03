@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const net = require('net');
-const { spawnSync } = require('child_process');
+const { execFile, spawnSync } = require('child_process');
 const YAML = require('yaml');
 
 const SERVICE_NAME = 'edge-gestures.service';
@@ -42,6 +42,26 @@ const DEFAULT_CONFIG = {
         press_duration: 0.06,
       },
     },
+    {
+      name: 'top_open_overlay',
+      enabled: true,
+      edge: 'top',
+      direction: 'down',
+      edge_depth_px: 45,
+      span_start_ratio: 0.20,
+      span_end_ratio: 0.80,
+      swipe_threshold_px: 35,
+      max_deviation_px: 90,
+      max_duration: 0.35,
+      action: {
+        type: 'atrium_overlay',
+        chord: ['BTN_MODE', 'BTN_X'],
+        keys: ['KEY_LEFTMETA', 'KEY_X'],
+        url: 'steam://open/keyboard',
+        command: '',
+        press_duration: 0.06,
+      },
+    },
   ],
 };
 
@@ -61,17 +81,31 @@ function getBinaryPath() {
   return 'edge-gestures';
 }
 
-function getServiceState() {
+function execFileAsync(cmd, args) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { encoding: 'utf8' }, (err, stdout, stderr) => {
+      resolve({
+        ok: !err,
+        stdout: stdout || '',
+        stderr: stderr || '',
+      });
+    });
+  });
+}
+
+async function getServiceState() {
   const installed = fs.existsSync(SERVICE_PATH);
   if (!installed) {
     return { installed: false, active: false, enabled: false };
   }
-  const activeRes = spawnSync('systemctl', ['--user', 'is-active', SERVICE_NAME], { encoding: 'utf8' });
-  const enabledRes = spawnSync('systemctl', ['--user', 'is-enabled', SERVICE_NAME], { encoding: 'utf8' });
+  const [activeRes, enabledRes] = await Promise.all([
+    execFileAsync('systemctl', ['--user', 'is-active', SERVICE_NAME]),
+    execFileAsync('systemctl', ['--user', 'is-enabled', SERVICE_NAME]),
+  ]);
   return {
     installed: true,
-    active: (activeRes.stdout || '').trim() === 'active',
-    enabled: (enabledRes.stdout || '').trim() === 'enabled',
+    active: activeRes.stdout.trim() === 'active',
+    enabled: enabledRes.stdout.trim() === 'enabled',
   };
 }
 
@@ -248,6 +282,52 @@ function detectInputDevices() {
 
 let socketServer = null;
 
+function handleSocketCommand(ctx, rawCommand) {
+  const cmd = String(rawCommand || '').trim().toLowerCase();
+  ctx.log('[atrium-edge-gestures] Edge gesture command received via domain socket:', cmd || '(empty)');
+  try {
+    if (cmd === '' || cmd === 'trigger' || cmd === 'osk') {
+      if (ctx.shell && typeof ctx.shell.toggleOsk === 'function') {
+        ctx.shell.toggleOsk();
+      } else if (typeof ctx.shell?.applyOsk === 'function') {
+        ctx.shell.applyOsk(true);
+      }
+      return;
+    }
+
+    if (cmd === 'open_overlay' || cmd === 'overlay_open' || cmd === 'overlay') {
+      if (ctx.shell && typeof ctx.shell.setMode === 'function') {
+        if (ctx.shell.mode === 'game') {
+          ctx.shell.setMode('overlay');
+        }
+      }
+      return;
+    }
+
+    if (cmd === 'toggle_overlay') {
+      if (ctx.shell && typeof ctx.shell.dispatchAction === 'function') {
+        ctx.shell.dispatchAction({ action: 'ToggleOverlay' });
+      } else if (ctx.shell && typeof ctx.shell.setMode === 'function') {
+        ctx.shell.setMode(ctx.shell.mode === 'game' ? 'overlay' : 'game');
+      }
+      return;
+    }
+
+    if (cmd === 'close_overlay') {
+      if (ctx.shell && typeof ctx.shell.setMode === 'function') {
+        if (ctx.shell.mode !== 'game') {
+          ctx.shell.setMode('game');
+        }
+      }
+      return;
+    }
+
+    ctx.log('[atrium-edge-gestures] Unknown socket command ignored:', cmd);
+  } catch (err) {
+    ctx.log('[atrium-edge-gestures] Socket command error:', err.message);
+  }
+}
+
 function setupAtriumSocket(ctx) {
   const sockPath = getSocketPath();
   try {
@@ -257,16 +337,24 @@ function setupAtriumSocket(ctx) {
   } catch (_) {}
 
   socketServer = net.createServer((c) => {
-    c.on('data', () => {
-      ctx.log('[atrium-edge-gestures] Edge gesture ping received via domain socket!');
-      try {
-        if (ctx.shell && typeof ctx.shell.toggleOsk === 'function') {
-          ctx.shell.toggleOsk();
-        } else if (typeof ctx.shell?.applyOsk === 'function') {
-          ctx.shell.applyOsk(true);
+    let buffer = '';
+    c.on('error', () => {});
+    c.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      let nlIdx;
+      while ((nlIdx = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, nlIdx).trim();
+        buffer = buffer.slice(nlIdx + 1);
+        if (line) {
+          handleSocketCommand(ctx, line);
         }
-      } catch (err) {
-        ctx.log('[atrium-edge-gestures] Shell OSK toggle error:', err.message);
+      }
+    });
+    c.on('end', () => {
+      const rem = buffer.trim();
+      buffer = '';
+      if (rem) {
+        handleSocketCommand(ctx, rem);
       }
     });
   });
@@ -299,48 +387,97 @@ function cleanupAtriumSocket() {
 async function activate(ctx) {
   setupAtriumSocket(ctx);
 
-  function pushState() {
-    ctx.ipc.send('state-update', {
-      service: getServiceState(),
-      config: readConfig(),
-      devices: detectInputDevices(),
-    });
+  function isConfigPaneVisible() {
+    const p = typeof ctx.getPane === 'function' ? ctx.getPane('config') : null;
+    return !!(p && p.visible);
+  }
+
+  let pushInFlight = false;
+  let pushQueued = false;
+  let pushForce = false;
+
+  let serviceActive = false;
+
+  async function pushState({ force = false } = {}) {
+    if (!force && !isConfigPaneVisible()) return;
+    if (pushInFlight) {
+      pushQueued = true;
+      pushForce = pushForce || force;
+      return;
+    }
+    pushInFlight = true;
+    try {
+      const [service, config, devices] = await Promise.all([
+        getServiceState(),
+        Promise.resolve(readConfig()),
+        Promise.resolve(detectInputDevices()),
+      ]);
+      serviceActive = !!(service && service.active);
+      ctx.ipc.send('state-update', { service, config, devices });
+    } catch (err) {
+      ctx.log('[atrium-edge-gestures] Failed to push state:', err.message);
+    } finally {
+      pushInFlight = false;
+      if (pushQueued) {
+        const nextForce = pushForce;
+        pushQueued = false;
+        pushForce = false;
+        void pushState({ force: nextForce });
+      }
+    }
   }
 
   await ctx.registerContribution({
     id: 'config',
     label: 'Edge Gestures',
-    icon: '✋',
+    icon: '◧',
     sortKey: 35,
     content: { kind: 'servo', entry: 'ui/index.html' },
     input: { mode: 'pointer' },
     onFocusChange(focused) {
-      if (focused) pushState();
+      if (focused) void pushState({ force: true });
     },
   });
 
   ctx.ipc.on('get-state', () => {
-    pushState();
+    void pushState();
   });
 
   ctx.ipc.on('service-action', ({ action }) => {
     const result = handleServiceAction(action);
     ctx.ipc.send('action-result', { action, ...result });
-    pushState();
+    void pushState({ force: true });
   });
 
   ctx.ipc.on('save-config', (newConfig) => {
     const res = writeConfig(newConfig);
     ctx.ipc.send('save-result', res);
-    pushState();
+    void pushState({ force: true });
   });
 
-  // Staggered state pushes during startup load to ensure pane picks up state
-  setTimeout(pushState, 300);
-  setTimeout(pushState, 1200);
-  setTimeout(pushState, 2500);
-
   ctx.log('Edge Gestures plugin activated.');
+  getServiceState()
+    .then((s) => {
+      serviceActive = !!(s && s.active);
+    })
+    .catch(() => {});
+
+  if (typeof ctx.registerAction === 'function') {
+    ctx.registerAction({
+      id: 'toggle-service',
+      label: 'Edge Gestures',
+      icon: '◧',
+      badge: () => (serviceActive ? 'ON' : 'OFF'),
+      onTap() {
+        const action = serviceActive ? 'stop' : 'start';
+        const res = handleServiceAction(action);
+        if (res && res.success) {
+          serviceActive = !serviceActive;
+        }
+        void pushState({ force: true });
+      },
+    });
+  }
 }
 
 async function deactivate(ctx) {
@@ -350,4 +487,10 @@ async function deactivate(ctx) {
   }
 }
 
-module.exports = { activate, deactivate };
+module.exports = {
+  activate,
+  deactivate,
+  _handleSocketCommand: handleSocketCommand,
+  _setupAtriumSocket: setupAtriumSocket,
+  _cleanupAtriumSocket: cleanupAtriumSocket,
+};

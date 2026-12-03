@@ -42,8 +42,9 @@ const btnSave = document.getElementById('btn-save');
 const cfgDeviceSelect = document.getElementById('cfg-device-select');
 const cfgDebounce = document.getElementById('cfg-debounce');
 const cfgDebounceVal = document.getElementById('cfg-debounce-val');
-const cfgTriggerType = document.getElementById('cfg-trigger-type');
 const gesturesList = document.getElementById('gestures-list');
+const btnAddTopOverlay = document.getElementById('btn-add-top-overlay');
+const btnAddGesture = document.getElementById('btn-add-gesture');
 
 // Canvas
 const canvas = document.getElementById('hotzone-canvas');
@@ -78,30 +79,15 @@ document.addEventListener('DOMContentLoaded', () => {
     sendHost('get-state');
   });
 
+  let readyTries = 0;
   const checkPluginReady = setInterval(() => {
     wirePlugin();
-    if (wired && state.config) {
+    if (wired || ++readyTries > 50) {
       clearInterval(checkPluginReady);
     }
   }, 100);
 
-  // Poll for state until we get initial config
-  const statePoll = setInterval(() => {
-    if (state.config) {
-      clearInterval(statePoll);
-      return;
-    }
-    wirePlugin();
-    sendHost('get-state');
-  }, 400);
-
-  // Periodic heartbeat every 3 seconds to keep status live
-  setInterval(() => {
-    sendHost('get-state');
-  }, 3000);
-
   wirePlugin();
-  sendHost('get-state');
 });
 
 function setupTabs() {
@@ -187,6 +173,65 @@ function setupActionListeners() {
   btnSave.addEventListener('click', () => {
     saveConfiguration();
   });
+
+  if (btnAddTopOverlay) {
+    btnAddTopOverlay.addEventListener('click', () => {
+      if (!state.config) return;
+      if (!Array.isArray(state.config.gestures)) state.config.gestures = [];
+      state.config.gestures.push({
+        name: 'top_open_overlay',
+        enabled: true,
+        edge: 'top',
+        direction: 'down',
+        edge_depth_px: 45,
+        span_start_ratio: 0.20,
+        span_end_ratio: 0.80,
+        swipe_threshold_px: 35,
+        max_deviation_px: 90,
+        max_duration: 0.35,
+        action: {
+          type: 'atrium_overlay',
+          chord: ['BTN_MODE', 'BTN_X'],
+          keys: ['KEY_LEFTMETA', 'KEY_X'],
+          url: 'steam://open/keyboard',
+          command: '',
+          press_duration: 0.06,
+        },
+      });
+      renderConfig();
+      drawHotzones();
+    });
+  }
+
+  if (btnAddGesture) {
+    btnAddGesture.addEventListener('click', () => {
+      if (!state.config) return;
+      if (!Array.isArray(state.config.gestures)) state.config.gestures = [];
+      const nextIdx = state.config.gestures.length + 1;
+      state.config.gestures.push({
+        name: `gesture_${nextIdx}`,
+        enabled: true,
+        edge: 'bottom',
+        direction: 'up',
+        edge_depth_px: 45,
+        span_start_ratio: 0.20,
+        span_end_ratio: 0.80,
+        swipe_threshold_px: 35,
+        max_deviation_px: 90,
+        max_duration: 0.35,
+        action: {
+          type: 'auto',
+          chord: ['BTN_MODE', 'BTN_X'],
+          keys: ['KEY_LEFTMETA', 'KEY_X'],
+          url: 'steam://open/keyboard',
+          command: '',
+          press_duration: 0.06,
+        },
+      });
+      renderConfig();
+      drawHotzones();
+    });
+  }
 }
 
 function onStateUpdate(data) {
@@ -302,6 +347,23 @@ function renderDevices() {
   cfgDeviceSelect.value = currentVal;
 }
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function updateGestureToolbar() {
+  if (!btnAddTopOverlay) return;
+  const gList = Array.isArray(state.config?.gestures) ? state.config.gestures : [];
+  const hasTopOverlay = gList.some(
+    (g) => g.edge === 'top' && (g.action?.type === 'atrium_overlay' || g.action?.type === 'atrium_open_overlay')
+  );
+  btnAddTopOverlay.style.display = hasTopOverlay ? 'none' : 'inline-flex';
+}
+
 function renderConfig() {
   const cfg = state.config;
   if (!cfg) return;
@@ -313,17 +375,29 @@ function renderConfig() {
 
   const gList = Array.isArray(cfg.gestures) ? cfg.gestures : [];
   gesturesList.innerHTML = '';
+  updateGestureToolbar();
 
   gList.forEach((g, idx) => {
+    const actionType = g.action?.type || 'auto';
+    const extraLegacyOption =
+      actionType === 'steam_chord'
+        ? '<option value="steam_chord" selected>Steam Chord (Guide + X)</option>'
+        : actionType === 'keyboard_chord'
+          ? '<option value="keyboard_chord" selected>Keyboard Chord</option>'
+          : '';
+
     const item = document.createElement('div');
     item.className = 'gesture-item';
     item.innerHTML = `
       <div class="gesture-header">
-        <span class="gesture-title">${g.name || 'Gesture ' + (idx + 1)}</span>
-        <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
-          <input type="checkbox" id="g-enabled-${idx}" ${g.enabled !== false ? 'checked' : ''}>
-          <span>Enabled</span>
-        </label>
+        <span class="gesture-title">${escapeHtml(g.name || 'Gesture ' + (idx + 1))}</span>
+        <div class="gesture-header-actions">
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+            <input type="checkbox" id="g-enabled-${idx}" ${g.enabled !== false ? 'checked' : ''}>
+            <span>Enabled</span>
+          </label>
+          <button type="button" id="g-remove-${idx}" class="btn btn-danger btn-sm" ${gList.length <= 1 ? 'disabled' : ''} title="Remove gesture">✕</button>
+        </div>
       </div>
       <div class="gesture-grid">
         <div class="input-group">
@@ -345,25 +419,92 @@ function renderConfig() {
           </select>
         </div>
         <div class="input-group">
-          <label class="input-label">Hotzone Depth (${g.edge_depth_px || 45}px)</label>
+          <label class="input-label">Action</label>
+          <select id="g-action-${idx}" class="form-select atrium-touch-target">
+            <option value="auto" ${actionType === 'auto' ? 'selected' : ''}>Auto OSK (Atrium / Steam / Desktop)</option>
+            <option value="atrium_overlay" ${actionType === 'atrium_overlay' || actionType === 'atrium_open_overlay' ? 'selected' : ''}>Open Atrium Overlay</option>
+            <option value="steam_url" ${actionType === 'steam_url' ? 'selected' : ''}>Steam URL / Pipe Only</option>
+            <option value="desktop_osk" ${actionType === 'desktop_osk' ? 'selected' : ''}>Desktop OSK (GNOME / KDE)</option>
+            <option value="command" ${actionType === 'command' ? 'selected' : ''}>Custom Shell Command</option>
+            ${extraLegacyOption}
+          </select>
+        </div>
+        <div class="input-group">
+          <label class="input-label" id="g-depth-label-${idx}">Hotzone Depth (${g.edge_depth_px || 45}px)</label>
           <input type="number" id="g-depth-${idx}" class="form-input atrium-touch-target" value="${g.edge_depth_px || 45}" min="20" max="150">
         </div>
         <div class="input-group">
-          <label class="input-label">Swipe Distance Threshold (${g.swipe_threshold_px || 35}px)</label>
+          <label class="input-label" id="g-thresh-label-${idx}">Swipe Distance Threshold (${g.swipe_threshold_px || 35}px)</label>
           <input type="number" id="g-thresh-${idx}" class="form-input atrium-touch-target" value="${g.swipe_threshold_px || 35}" min="15" max="200">
+        </div>
+        <div class="input-group input-group-full" id="g-command-wrap-${idx}" style="display: ${actionType === 'command' ? 'flex' : 'none'};">
+          <label class="input-label">Custom Command</label>
+          <input type="text" id="g-command-${idx}" class="form-input atrium-touch-target" value="${escapeHtml(g.action?.command || '')}" placeholder="e.g. notify-send 'Gesture Triggered'">
         </div>
       </div>
     `;
     gesturesList.appendChild(item);
 
-    // Redraw hotzones on any gesture change
-    item.querySelectorAll('select, input').forEach((el) => {
-      el.addEventListener('change', drawHotzones);
-    });
-  });
+    const enabledEl = document.getElementById(`g-enabled-${idx}`);
+    const edgeEl = document.getElementById(`g-edge-${idx}`);
+    const dirEl = document.getElementById(`g-dir-${idx}`);
+    const actionEl = document.getElementById(`g-action-${idx}`);
+    const depthEl = document.getElementById(`g-depth-${idx}`);
+    const threshEl = document.getElementById(`g-thresh-${idx}`);
+    const cmdWrapEl = document.getElementById(`g-command-wrap-${idx}`);
+    const cmdEl = document.getElementById(`g-command-${idx}`);
+    const removeEl = document.getElementById(`g-remove-${idx}`);
 
-  const firstActionType = gList[0]?.action?.type || 'auto';
-  cfgTriggerType.value = firstActionType;
+    enabledEl.addEventListener('change', () => {
+      g.enabled = enabledEl.checked;
+      drawHotzones();
+    });
+    edgeEl.addEventListener('change', () => {
+      g.edge = edgeEl.value;
+      updateGestureToolbar();
+      drawHotzones();
+    });
+    dirEl.addEventListener('change', () => {
+      g.direction = dirEl.value;
+      drawHotzones();
+    });
+    actionEl.addEventListener('change', () => {
+      if (!g.action) g.action = {};
+      g.action.type = actionEl.value;
+      cmdWrapEl.style.display = actionEl.value === 'command' ? 'flex' : 'none';
+      updateGestureToolbar();
+      drawHotzones();
+    });
+    depthEl.addEventListener('input', () => {
+      const val = parseInt(depthEl.value, 10);
+      if (Number.isFinite(val)) {
+        g.edge_depth_px = val;
+        document.getElementById(`g-depth-label-${idx}`).textContent = `Hotzone Depth (${val}px)`;
+        drawHotzones();
+      }
+    });
+    threshEl.addEventListener('input', () => {
+      const val = parseInt(threshEl.value, 10);
+      if (Number.isFinite(val)) {
+        g.swipe_threshold_px = val;
+        document.getElementById(`g-thresh-label-${idx}`).textContent = `Swipe Distance Threshold (${val}px)`;
+      }
+    });
+    if (cmdEl) {
+      cmdEl.addEventListener('input', () => {
+        if (!g.action) g.action = {};
+        g.action.command = cmdEl.value;
+      });
+    }
+    if (removeEl) {
+      removeEl.addEventListener('click', () => {
+        if (gList.length <= 1) return;
+        state.config.gestures.splice(idx, 1);
+        renderConfig();
+        drawHotzones();
+      });
+    }
+  });
 }
 
 function saveConfiguration() {
@@ -387,6 +528,8 @@ function saveConfiguration() {
       const depth = parseInt(document.getElementById(`g-depth-${idx}`)?.value, 10) || orig.edge_depth_px || 45;
       const thresh = parseInt(document.getElementById(`g-thresh-${idx}`)?.value, 10) || orig.swipe_threshold_px || 35;
       const enabled = document.getElementById(`g-enabled-${idx}`)?.checked ?? orig.enabled;
+      const actionType = document.getElementById(`g-action-${idx}`)?.value || orig.action?.type || 'auto';
+      const cmdVal = document.getElementById(`g-command-${idx}`)?.value ?? orig.action?.command ?? '';
 
       return {
         ...orig,
@@ -396,15 +539,32 @@ function saveConfiguration() {
         edge_depth_px: depth,
         swipe_threshold_px: thresh,
         action: {
-          ...orig.action,
-          type: cfgTriggerType.value || 'auto',
+          chord: ['BTN_MODE', 'BTN_X'],
+          keys: ['KEY_LEFTMETA', 'KEY_X'],
           url: 'steam://open/keyboard',
+          press_duration: 0.06,
+          ...orig.action,
+          type: actionType,
+          command: cmdVal,
         },
       };
     }),
   };
 
   sendHost('save-config', newConfig);
+}
+
+function gestureHotzoneLabel(g) {
+  const dirArrow = { up: '▲', down: '▼', left: '◀', right: '▶' }[g.direction] || '•';
+  const dirWord = { up: 'Swipe Up', down: 'Swipe Down', left: 'Swipe Left', right: 'Swipe Right' }[g.direction] || 'Swipe';
+  const actType = g.action?.type || 'auto';
+  if (actType === 'atrium_overlay' || actType === 'atrium_open_overlay') {
+    return `${dirArrow} ${dirWord} · Open Overlay`;
+  }
+  if (actType === 'auto' || actType === 'steam_url' || actType === 'desktop_osk') {
+    return `${dirArrow} ${dirWord} · OSK`;
+  }
+  return `${dirArrow} ${dirWord} · ${g.name || actType}`;
 }
 
 function drawHotzones() {
@@ -431,13 +591,15 @@ function drawHotzones() {
   gestures.forEach((g) => {
     if (!g.enabled) return;
 
-    ctx.fillStyle = 'rgba(45, 212, 191, 0.35)';
-    ctx.strokeStyle = '#2dd4bf';
+    const isOverlay = g.action?.type === 'atrium_overlay' || g.action?.type === 'atrium_open_overlay';
+    ctx.fillStyle = isOverlay ? 'rgba(96, 165, 250, 0.32)' : 'rgba(45, 212, 191, 0.35)';
+    ctx.strokeStyle = isOverlay ? '#60a5fa' : '#2dd4bf';
     ctx.lineWidth = 2;
 
     const startRatio = g.span_start_ratio ?? 0.2;
     const endRatio = g.span_end_ratio ?? 0.8;
-    const depthPx = (g.edge_depth_px || 45) * 0.4; // scale for preview
+    const depthPx = (g.edge_depth_px || 45) * 0.45; // scale for preview
+    const label = gestureHotzoneLabel(g);
 
     if (g.edge === 'bottom') {
       const x = w * startRatio;
@@ -448,12 +610,27 @@ function drawHotzones() {
 
       ctx.fillStyle = '#f5fff9';
       ctx.font = '12px Inter, sans-serif';
-      ctx.fillText('▲ Swipe Up for OSK', w / 2, y + depthPx / 2 + 4);
+      ctx.fillText(label, w / 2, y + depthPx / 2 + 4);
     } else if (g.edge === 'top') {
       const x = w * startRatio;
       const width = w * (endRatio - startRatio);
       ctx.fillRect(x, 0, width, depthPx);
       ctx.strokeRect(x, 0, width, depthPx);
+
+      ctx.fillStyle = '#f5fff9';
+      ctx.font = '12px Inter, sans-serif';
+      ctx.fillText(label, w / 2, depthPx / 2 + 4);
+    } else if (g.edge === 'left') {
+      const y = h * startRatio;
+      const height = h * (endRatio - startRatio);
+      ctx.fillRect(0, y, depthPx, height);
+      ctx.strokeRect(0, y, depthPx, height);
+    } else if (g.edge === 'right') {
+      const y = h * startRatio;
+      const height = h * (endRatio - startRatio);
+      const x = w - depthPx;
+      ctx.fillRect(x, y, depthPx, height);
+      ctx.strokeRect(x, y, depthPx, height);
     }
   });
 }

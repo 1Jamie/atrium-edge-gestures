@@ -320,6 +320,35 @@ html, body {
 }
 
 /* Gesture items */
+.gestures-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.gestures-container {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.btn-sm {
+  min-height: 40px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.gesture-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.input-group-full {
+  grid-column: 1 / -1;
+}
+
 .gesture-item {
   display: flex;
   flex-direction: column;

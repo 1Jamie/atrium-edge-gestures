@@ -38,7 +38,7 @@
         <div class="card-header">
           <div class="card-title-group">
             <h2 class="card-title">Background Service</h2>
-            <p class="card-desc" id="service-details-text">Detects touch gestures on the screen edge to summon the on-screen keyboard.</p>
+            <p class="card-desc" id="service-details-text">Detects touch gestures on screen edges to summon the on-screen keyboard or open the Atrium overlay.</p>
           </div>
         </div>
         <div class="service-actions-grid">
@@ -70,6 +70,14 @@
 
         <!-- Tab 1: Gestures -->
         <div id="tab-gestures" class="tab-pane active">
+          <div class="gestures-toolbar">
+            <button id="btn-add-top-overlay" class="btn btn-primary btn-sm atrium-touch-target" style="display: none;">
+              + Add Top Swipe (Open Overlay)
+            </button>
+            <button id="btn-add-gesture" class="btn btn-sm atrium-touch-target">
+              + Add Gesture
+            </button>
+          </div>
           <div id="gestures-list" class="gestures-container">
             <!-- Rendered dynamically -->
           </div>
@@ -97,21 +105,6 @@
             <div class="setting-control range-control">
               <input type="range" id="cfg-debounce" class="form-range" min="0.2" max="2.0" step="0.1" value="0.6">
               <span id="cfg-debounce-val" class="range-value">0.6s</span>
-            </div>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-label">
-              <span class="label-title">OSK Trigger Protocol</span>
-              <span class="label-desc">Method used to summon the virtual keyboard without fake gamepad conflicts.</span>
-            </div>
-            <div class="setting-control">
-              <select id="cfg-trigger-type" class="form-select atrium-touch-target">
-                <option value="auto">Auto (Atrium Socket / Steam Pipe / D-Bus)</option>
-                <option value="steam_url">Steam URL / Steam Pipe Only</option>
-                <option value="desktop_osk">Desktop OSK (GNOME / KDE D-Bus)</option>
-                <option value="command">Custom Shell Command</option>
-              </select>
             </div>
           </div>
         </div>

@@ -130,7 +130,7 @@ class ConfigWindow(Adw.ApplicationWindow):
         # --- Gestures Settings Group ---
         edge_options = ["bottom", "top", "left", "right"]
         dir_options = ["up", "down", "left", "right"]
-        action_options = ["auto", "steam_chord", "steam_url", "desktop_osk", "keyboard_chord", "command"]
+        action_options = ["auto", "atrium_overlay", "steam_chord", "steam_url", "desktop_osk", "keyboard_chord", "command"]
 
         for gesture in self.cfg.gestures:
             gest_group = Adw.PreferencesGroup(

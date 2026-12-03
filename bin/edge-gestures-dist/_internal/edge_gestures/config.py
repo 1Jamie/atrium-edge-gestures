@@ -23,7 +23,7 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "edge-gestures" / "config.yaml"
 
 @dataclass
 class ActionConfig:
-    type: str = "auto"  # "auto", "steam_url", "desktop_osk", "command", "steam_chord", "keyboard_chord"
+    type: str = "auto"  # "auto", "atrium_overlay", "steam_url", "desktop_osk", "command", "steam_chord", "keyboard_chord"
     # For steam_chord:
     chord: List[str] = field(default_factory=lambda: ["BTN_MODE", "BTN_X"])
     # For keyboard_chord:
@@ -114,12 +114,13 @@ gestures:
     max_duration: 0.35        # Gesture must complete within 350ms
     action:
       # Options:
-      #  - "auto":        Smart trigger! Uses Steam keyboard if Steam is running; falls back to Desktop OSK if Steam is stopped
-      #  - "steam_chord": Emulates controller Guide + X (Steam + X) chord via virtual gamepad
-      #  - "steam_url":   Executes `steam steam://open/keyboard`
-      #  - "desktop_osk": Toggles native desktop on-screen keyboard (GNOME/KDE)
+      #  - "auto":           Smart trigger! Uses Atrium/Steam keyboard if running; falls back to Desktop OSK
+      #  - "atrium_overlay": Opens Atrium overlay via IPC if Atrium is running (clean no-op otherwise)
+      #  - "steam_chord":    Emulates controller Guide + X (Steam + X) chord via virtual gamepad
+      #  - "steam_url":      Executes `steam steam://open/keyboard`
+      #  - "desktop_osk":    Toggles native desktop on-screen keyboard (GNOME/KDE)
       #  - "keyboard_chord": Emulates physical keyboard combo (e.g. Super+X)
-      #  - "command":     Executes a custom shell command
+      #  - "command":        Executes a custom shell command
       type: "auto"
       chord: ["BTN_MODE", "BTN_X"]
       # url: "steam://open/keyboard"
@@ -213,6 +214,8 @@ def load_config(config_path: Optional[Path] = None) -> AppConfig:
     device_data = data.get("device", {})
     dev_config = DeviceConfig(
         path=device_data.get("path", "auto"),
+        name=device_data.get("name", ""),
+        phys=device_data.get("phys", ""),
         name_filters=device_data.get(
             "name_filters",
             ["touch", "goodix", "nvtk", "elan", "fts", "ilitek"],
@@ -254,6 +257,8 @@ def save_config(config: AppConfig, config_path: Optional[Path] = None) -> Path:
         "gui_backend": config.gui_backend,
         "device": {
             "path": config.device.path,
+            "name": config.device.name,
+            "phys": config.device.phys,
             "name_filters": config.device.name_filters,
         },
         "debounce_seconds": config.debounce_seconds,
