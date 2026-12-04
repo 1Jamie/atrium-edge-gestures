@@ -1,6 +1,6 @@
 {
   "name": "atrium-edge-gestures",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "description": "Atrium plugin for Edge Gestures daemon on handheld Linux devices",
   "main": "host.js",
   "dependencies": {
